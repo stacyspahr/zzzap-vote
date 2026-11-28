@@ -92,8 +92,11 @@ body[data-header="text"] .z-page .sheet { background: transparent; }
 
 /* Thoughts (11a): just the text in gray, under the answer its writer
    picked; ones under no answer after the answers. */
-.z-thoughts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.z-thoughts { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .z-thought { margin: 0; color: #8E8E93; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-line; }
+/* A thin line between thoughts, like the app's comment rows, so two
+   thoughts don't read as one. */
+.z-thought + .z-thought { padding-top: 8px; border-top: 1px solid rgba(255,255,255,.09); }
 .z-thoughts-other { margin-top: 0; padding: 12px 0 14px; border-top: 1px solid rgba(255,255,255,.09); }
 .z-results > .z-thoughts-other:first-child { border-top: none; }
 
