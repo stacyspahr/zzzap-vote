@@ -354,14 +354,15 @@
   }
 
   // Under the results (or once it ended): just a title and Get Zzzap. The
-  // why lives in the popup, so it isn't said twice (Stacy, 11/25).
+  // why lives in the popup, so it isn't said twice (Stacy, 11/25). The
+  // reason is the sender: ask them one back (Stacy, 12/10).
   function pitch(token, first, closed) {
     if (isAndroid()) return null;
     const box = el("div", "get z-pitch");
     // render() falls back to "They" when the server sends no first name.
     const named = first && first !== "They";
     box.append(
-      el("div", "t1", closed ? (named ? `${first} is on Zzzap` : "Get Zzzap") : "See how it ends"),
+      el("div", "t1", named ? `Ask ${first} one back` : (closed ? "Get Zzzap" : "See how it ends")),
       getZzzap(token, { copy: true }),
     );
     return box;
@@ -394,10 +395,12 @@
     const card = el("div", "z-welcome-card get");
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-modal", "true");
-    // The sender's name on its own line; no name, just the question.
+    // The sender's name on its own line, then ask them one back (Stacy,
+    // 12/10); no name, just the question.
     const title = el("h2", "z-welcome-title");
-    if (first && first !== "They") title.append(el("span", "z-welcome-asked", `${first} asked you.`));
-    title.append(el("span", null, "What would you ask?"));
+    const named = first && first !== "They";
+    if (named) title.append(el("span", "z-welcome-asked", `${first} asked you.`));
+    title.append(el("span", null, named ? `Ask ${first} one back.` : "What would you ask?"));
     title.id = "z-welcome-title";
     title.tabIndex = -1;
     card.setAttribute("aria-labelledby", title.id);
