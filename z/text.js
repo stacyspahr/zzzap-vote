@@ -14,7 +14,8 @@
 // Totals only, never who picked what. Thoughts (11a) carry no names: the
 // server sends them uid-free, hidden ones already gone.
 // Add ?sample (or ?sample=group, open, solo, slow, voted, closed, closed0, closed1, closedmany, closedtie, pulled, notfound,
-// error) to see each state without the server.
+// error) to see each state without the server. ?sample=photo is a photo
+// zzzap; &photos makes any of them one, &qphoto adds a question photo.
 
 (function () {
   "use strict";
@@ -125,20 +126,47 @@
     return total >= 5 ? `${words} · ${pct}%` : words;
   }
 
+  // https only; the samples' own pictures (this site) are fine too.
   function cleanPhoto(url) {
     try {
-      return typeof url === "string" && new URL(url).protocol === "https:" ? url : null;
+      if (typeof url !== "string") return null;
+      const u = new URL(url);
+      return u.protocol === "https:" || u.origin === location.origin ? url : null;
     } catch { return null; }
   }
 
-  // Answers may come as plain strings or as { text, photoURL }.
-  function cleanOption(option) {
-    if (typeof option === "string") return { text: option, photo: null };
-    if (!option || typeof option !== "object") return { text: "", photo: null };
-    return {
-      text: String(option.text || option.label || ""),
-      photo: cleanPhoto(option.photoURL || option.photoUrl || option.imageURL || option.photo),
+  // Answers may come as plain strings or as { text, photoURL }; a photo
+  // zzzap's photos may also come as poll.photoURLs, one per answer (Zak's
+  // list TP, 12/16). A photo answer with no caption is saved as "Photo 2":
+  // like the app, that name isn't shown, the photo is the answer.
+  function cleanOption(option, photoURL) {
+    let text = "", photo = null;
+    if (typeof option === "string") text = option;
+    else if (option && typeof option === "object") {
+      text = String(option.text || option.label || "");
+      photo = cleanPhoto(option.photoURL || option.photoUrl || option.imageURL || option.photo);
+    }
+    photo = photo || cleanPhoto(photoURL);
+    return { text: photo && /^Photo \d+$/.test(text) ? "" : text, photo };
+  }
+
+  // A photo full screen, over everything; any tap or Escape closes it.
+  function enlarge(src) {
+    const viewer = el("div", "z-viewer");
+    const img = el("img");
+    img.src = src;
+    img.alt = "";
+    viewer.append(img);
+    const close = () => {
+      viewer.remove();
+      document.body.classList.remove("z-locked-scroll");
+      document.removeEventListener("keydown", onKey);
     };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    viewer.addEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    document.body.classList.add("z-locked-scroll");
+    document.body.append(viewer);
   }
 
   function cleanCounts(counts, n) {
@@ -253,9 +281,16 @@
   function sampleApi(kind) {
     // closed1: ended, one voter (you). closedmany: ended, 26 votes, you
     // picked the winner. closed: ended, 3 votes, you didn't vote.
+    // photo (or &photos on any kind): a photo zzzap, three dresses, one
+    // with a caption, and a question photo with &qphoto.
+    const params = new URLSearchParams(location.search);
+    const photos = kind === "photo" || params.has("photos");
+    if (kind === "photo") kind = "person";
     const many = kind === "closedmany" || kind === "closedtie";
-    const counts = kind === "closed1" ? [1, 0] : kind === "closed0" ? [0, 0]
-      : kind === "closedtie" ? [1, 1, 1] : many ? [14, 9, 3] : [2, 1];
+    const n = many || photos ? 3 : 2;
+    const counts = (kind === "closed1" ? [1] : kind === "closed0" ? [0]
+      : kind === "closedtie" ? [1, 1, 1] : many ? [14, 9, 3] : [2, 1]).concat([0, 0, 0]).slice(0, n);
+    const samplePhoto = name => new URL(`/z/sample/${name}.svg`, location.origin).href;
     let mine = kind === "voted" || kind === "closed1" || many ? 0 : null;
     const usedSpot = "s2";
     // A couple already in, one under each answer and one under none.
@@ -265,8 +300,11 @@
       { id: "a2", optionIndex: -1, text: "Either works, have fun!" },
     ];
     const poll = () => ({
-      question: "Blue one or green one for the party?",
-      options: many ? ["Blue", "Green", "Red"] : ["Blue", "Green"],
+      question: photos ? "Which dress for Saturday?" : "Blue one or green one for the party?",
+      options: photos ? ["Photo 1", "The green one", "Photo 3"]
+        : many ? ["Blue", "Green", "Red"] : ["Blue", "Green"],
+      photoURLs: photos ? ["dress-blue", "dress-green", "dress-red"].map(samplePhoto) : undefined,
+      questionPhotoURL: photos && params.has("qphoto") ? samplePhoto("party") : undefined,
       // Ended ones ended on time two hours ago ("Ended today at …"): only
       // everyone voting ends one early, so a sample that didn't vote can't.
       endsAt: new Date(Date.now() + (kind.startsWith("closed") ? -2 : 5) * 3600e3).toISOString(),
@@ -583,7 +621,11 @@
       return;
     }
 
-    const options = (Array.isArray(poll.options) ? poll.options : []).map(cleanOption);
+    const photoURLs = Array.isArray(poll.photoURLs) ? poll.photoURLs : [];
+    const options = (Array.isArray(poll.options) ? poll.options : []).map((o, i) => cleanOption(o, photoURLs[i]));
+    // Every answer a photo: vote on big photos, like the app.
+    const photoVote = options.length > 0 && options.every(o => o.photo);
+    const questionPhoto = cleanPhoto(poll.questionPhotoURL);
     const endsAt = toMillis(poll.endsAt);
     const closed = !!poll.closed || timeLeft(endsAt) === null;
     const group = data.kind === "group";
@@ -618,8 +660,16 @@
     // small title. The big photo and name on top stay: from a text, who
     // sent it comes first.
     const summary = el("div", "z-block z-summary");
-    summary.append(el("div", "z-question", poll.question || ""),
-      el("div", "z-time", closed ? endedText(endsAt) : (timeLeft(endsAt) || "")));
+    summary.append(el("div", "z-question", poll.question || ""));
+    // The question's own photo, under the question; tap to see it big.
+    if (questionPhoto) {
+      const img = el("img", "z-qphoto");
+      img.src = questionPhoto;
+      img.alt = "";
+      img.addEventListener("click", () => enlarge(questionPhoto));
+      summary.append(img);
+    }
+    summary.append(el("div", "z-time", closed ? endedText(endsAt) : (timeLeft(endsAt) || "")));
     if (closed) summary.append(el("div", "z-chip", voted ? "You voted" : "You didn't vote"));
 
     const error = el("p", "error hidden", "");
@@ -653,7 +703,7 @@
       return;
     }
 
-    const block = el("div", "z-block z-rows");
+    const block = el("div", photoVote ? "z-photo-grid" : "z-block z-rows");
     if (group && spot) {
       const as = el("div", "z-as");
       as.append(el("span", null, spot.name));
@@ -676,11 +726,19 @@
     else if (poll.onlyOne === false) parts.push(el("p", "z-note safe", `Your pick is yours alone. Not even ${first} sees it.`));
 
     // The app's vote: tap to pick (ring, then a yellow check), then Submit
-    // Vote; tapping the pick again clears it.
+    // Vote; tapping the pick again clears it. Photo zzzaps: the same, on a
+    // grid of big photos (yellow border and check), two across.
     let picked = null;
     const buttons = options.map((opt, i) => {
-      const btn = optionButton(opt);
-      block.append(btn);
+      let btn;
+      if (photoVote) {
+        const tile = photoTile(opt);
+        btn = tile.button;
+        block.append(tile.wrap);
+      } else {
+        btn = optionButton(opt);
+        block.append(btn);
+      }
       btn.addEventListener("click", () => {
         picked = picked === i ? null : i;
         buttons.forEach((b, j) => b.classList.toggle("picked", j === picked));
@@ -812,16 +870,42 @@
     }
   }
 
-  function answerLabel(opt) {
+  // zoom: the photo opens big on a tap (results; a vote row's tap picks).
+  function answerLabel(opt, zoom) {
     const label = el("span", "z-label");
     if (opt.photo) {
       const img = el("img", "z-thumb");
       img.src = opt.photo;
       img.alt = "";
+      if (zoom) {
+        img.classList.add("zoom");
+        img.addEventListener("click", () => enlarge(opt.photo));
+      }
       label.append(img);
     }
-    label.append(el("span", "label", opt.text));
+    // A photo with no caption: just the photo ("You" sits right after it).
+    if (opt.text || !opt.photo) label.append(el("span", "label", opt.text));
     return label;
+  }
+
+  // One photo answer: a square photo to tap (the pick), its caption under
+  // it, and the app's expand button in the corner to see it full screen.
+  function photoTile(opt) {
+    const wrap = el("div", "z-tile-wrap");
+    const button = el("button", "z-tile z-pick");
+    button.type = "button";
+    button.setAttribute("aria-label", opt.text || "Photo");
+    const img = el("img");
+    img.src = opt.photo;
+    img.alt = "";
+    button.append(img, el("span", "z-tile-check"));
+    const expand = el("button", "z-expand");
+    expand.type = "button";
+    expand.setAttribute("aria-label", "See it big");
+    expand.addEventListener("click", () => enlarge(opt.photo));
+    wrap.append(button, expand);
+    if (opt.text) wrap.append(el("div", "z-tile-caption", opt.text));
+    return { wrap, button };
   }
 
   // One answer row, like the app's: a ring, the answer.
@@ -866,7 +950,7 @@
     const rows = options.map((opt, i) => {
       const row = el("div", "z-res");
       const top = el("div", "z-res-top");
-      const label = answerLabel(opt);
+      const label = answerLabel(opt, true);
       if (i === mine) label.append(el("span", "z-you", "You"));
       const num = el("span", "z-num", "");
       top.append(label, num);
