@@ -52,8 +52,14 @@
   function isIPhone() { return /iPhone|iPod/.test(navigator.userAgent); }
   function isAndroid() { return !isIPhone() && /Android/.test(navigator.userAgent); }
 
-  // Added to both calls on Android only; everyone else sends nothing extra.
-  function deviceField() { return SEND_ANDROID && isAndroid() ? { android: true } : {}; }
+  // iPhone or Android on every open (TJ, Stacy 12/10), so the sender's count
+  // knows which; a computer sends nothing.
+  function deviceField() {
+    if (!SEND_ANDROID) return {};
+    if (isAndroid()) return { android: true };
+    if (isIPhone()) return { android: false };
+    return {};
+  }
 
   function tokenFromAddress() {
     const match = location.pathname.match(/^\/z\/([A-Za-z0-9_-]{8,64})\/?$/);
@@ -266,6 +272,13 @@
       wakeVote(call);
       return call("peekTextZzzap", { token, ...deviceField() });
     },
+    // Where a texted voter stops (TJ): "askSeen" when the Get Zzzap ask shows,
+    // "getTapped" when they tap it. Plain counts on their spot, nothing else.
+    async step(token, spotToken, step) {
+      const call = await loadFunctions();
+      const data = spotToken ? { token, spotToken, step } : { token, step };
+      return call("peekTextZzzap", { ...data, ...deviceField() });
+    },
     // A thought rides on the vote. Sent again after the vote went in, the
     // server keeps the vote as it was and stores the thought under the
     // answer already picked (one thought per link).
@@ -354,6 +367,17 @@
   const sampleKind = new URLSearchParams(location.search).get("sample");
   const api = sampleKind !== null ? sampleApi(sampleKind || "person") : liveApi;
 
+  // Sends a step once per link (each ask, each tap only counts the first time).
+  // Best-effort: never holds up the page or the App Store trip.
+  function sendStep(token, step) {
+    if (isSample || !api.step) return;
+    const memory = saved(token);
+    const sent = memory.steps || [];
+    if (sent.includes(step)) return;
+    save(token, { steps: [...sent, step] });
+    api.step(token, memory.spot || null, step).catch(() => {});
+  }
+
   // ---------- Pieces ----------
 
   // Get Zzzap: copies this link first, so after installing, the app's
@@ -367,6 +391,8 @@
     const wrap = el("div", "z-get");
     const btn = el("a", "get-btn", "Get Zzzap");
     btn.href = APP_STORE;
+    sendStep(token, "askSeen");
+    btn.addEventListener("click", () => sendStep(token, "getTapped"));
     if (copy) {
       btn.addEventListener("click", event => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) return;
